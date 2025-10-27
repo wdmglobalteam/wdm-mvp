@@ -1,4 +1,9 @@
-// --- filename: lib/data/enrollment.ts ---
+/** 
+ * --- filename: lib/data/enrollment.ts ---
+ * Phase: 1
+ * Status: Modified
+ * Changes: Fixed TypeScript error, improved sequential unlocking logic
+ */
 
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
 import type { PathWithHierarchy, Enrollment } from '@/types/supabase';
@@ -73,7 +78,13 @@ export async function getPathHierarchy(
 		.single();
 
 	if (error) {
-		console.error('Error fetching path hierarchy:', error);
+		console.error('[getPathHierarchy] Database error:', {
+			error,
+			pathSlug,
+			code: error.code,
+			message: error.message,
+			details: error.details
+		});
 		return null;
 	}
 
@@ -95,7 +106,12 @@ export async function getUserEnrollment(userId: string): Promise<Enrollment | nu
 		.maybeSingle();
 
 	if (error) {
-		console.error('Error fetching enrollment:', error);
+		console.error('[getUserEnrollment] Database error:', {
+			error,
+			userId,
+			code: error.code,
+			message: error.message
+		});
 		return null;
 	}
 
@@ -105,6 +121,7 @@ export async function getUserEnrollment(userId: string): Promise<Enrollment | nu
 /**
  * Finds the next incomplete lesson for a user in a given module
  * Used to determine where to redirect when entering a module
+ * CRITICAL: Enforces sequential lesson progression
  */
 export async function getNextLessonInModule(
 	userId: string,
@@ -112,26 +129,44 @@ export async function getNextLessonInModule(
 ): Promise<string | null> {
 	const supabase = getSupabaseAdmin();
 
-	// Get all lessons in this module ordered by order_index
+	// Get all PUBLISHED lessons ordered by order_index (ascending)
 	const { data: lessonsData, error: lessonsError } = await supabase
 		.from('lessons')
-		.select('id, order_index')
+		.select('id, order_index, title')
 		.eq('module_id', moduleId)
 		.eq('published', true)
-		.order('order_index');
+		.order('order_index', { ascending: true });
 
-	if (lessonsError || !lessonsData || lessonsData.length === 0) {
-		console.error('Error fetching lessons:', lessonsError);
+	// ✅ FIX: Proper error handling with typed error object
+	if (lessonsError) {
+		console.error('[getNextLessonInModule] Database error fetching lessons:', {
+			error: lessonsError,
+			moduleId,
+			userId,
+			code: lessonsError.code,
+			message: lessonsError.message,
+			details: lessonsError.details,
+			hint: lessonsError.hint
+		});
 		return null;
 	}
 
-	// Cast to proper type to fix TypeScript inference
+	// ✅ FIX: Separate check for empty results
+	if (!lessonsData || lessonsData.length === 0) {
+		console.warn('[getNextLessonInModule] No published lessons found in module:', {
+			moduleId,
+			userId
+		});
+		return null;
+	}
+
+	// Cast to proper type
 	const lessons = lessonsData as Pick<LessonRow, 'id' | 'order_index'>[];
 
 	// Get user progress for these lessons
 	const { data: progressData, error: progressError } = await supabase
 		.from('user_progress')
-		.select('target_id, status')
+		.select('target_id, status, mastery_percent')
 		.eq('user_id', userId)
 		.eq('module_id', moduleId)
 		.eq('target_type', 'lesson')
@@ -141,20 +176,43 @@ export async function getNextLessonInModule(
 		);
 
 	if (progressError) {
-		console.error('Error fetching user progress:', progressError);
+		console.error('[getNextLessonInModule] Progress fetch error:', {
+			error: progressError,
+			moduleId,
+			userId
+		});
+		// Continue with empty progress - user might be starting fresh
 	}
 
-	// Cast progress data and build completed set
-	const progress = (progressData ?? []) as Pick<UserProgressRow, 'target_id' | 'status'>[];
-	const completedLessonIds = new Set(
+	// Properly typed progress array to avoid implicit any
+	const progress: Array<
+		Pick<UserProgressRow, 'target_id' | 'status' | 'mastery_percent'>
+	> = (progressData ?? []) as Array<
+		Pick<UserProgressRow, 'target_id' | 'status' | 'mastery_percent'>
+	>;
+
+	// ✅ FIX: Stricter completion criteria - must have 'completed' status AND >= 98% mastery
+	const completedLessonIds = new Set<string>(
 		progress
-			.filter((p) => p.status === 'completed')
+			.filter((p) => p.status === 'completed' && (p.mastery_percent ?? 0) >= 98)
 			.map((p) => p.target_id)
-			.filter((id): id is string => id !== null)
+			.filter((id): id is string => !!id)
 	);
 
-	// Find first incomplete lesson
+	// ✅ FIX: Find FIRST incomplete lesson (strict sequential order)
 	const nextLesson = lessons.find((lesson) => !completedLessonIds.has(lesson.id));
 
-	return nextLesson?.id ?? lessons[0].id; // Fallback to first lesson if all completed
+	// Return first incomplete lesson OR first lesson if all completed (for review)
+	const resultId = nextLesson?.id ?? lessons[0].id;
+
+	console.log('[getNextLessonInModule] Result:', {
+		moduleId,
+		userId,
+		totalLessons: lessons.length,
+		completedCount: completedLessonIds.size,
+		nextLessonId: resultId,
+		nextLessonIndex: nextLesson?.order_index ?? 0
+	});
+
+	return resultId;
 }

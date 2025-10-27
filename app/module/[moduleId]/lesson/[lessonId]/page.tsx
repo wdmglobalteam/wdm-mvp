@@ -1,8 +1,17 @@
+/**
+ * --- filename: app/module/[moduleId]/lesson/[lessonId]/page.tsx ---
+ * Phase: 1
+ * Status: Modified
+ * Changes: Added lesson data validation and graceful error handling
+ */
+
 import { redirect, notFound } from 'next/navigation';
+import Link from 'next/link';
 import { sessionService } from '@/lib/server/sessionService';
 import { createServerClient } from '@/lib/supabase/server';
 import { InteractivityJsonSchema, type InteractivityJson } from '@/types/lesson';
 import { getNextLessonInModule } from '@/lib/data/enrollment';
+import { validateLessonData, logValidationErrors } from '@/lib/validators/lessonValidator';
 import LessonRendererClient from '@/components/lessons/LessonRenderer';
 
 interface LessonPageProps {
@@ -19,13 +28,19 @@ export default async function LessonPage({ params }: LessonPageProps) {
 	const currentUser = await sessionService.getCurrentUser();
 	if (!currentUser) redirect('/auth');
 
+	// ✅ Enforce sequential unlocking
 	const allowedLessonId = await getNextLessonInModule(currentUser.userId, moduleId);
 	if (allowedLessonId && allowedLessonId !== lessonId) {
+		console.log('[LessonPage] Redirecting to allowed lesson:', {
+			requestedLessonId: lessonId,
+			allowedLessonId,
+			userId: currentUser.userId
+		});
 		redirect(`/module/${moduleId}/lesson/${allowedLessonId}`);
 	}
 
 	const supabase = createServerClient();
-	const { data: lessonData } = await supabase
+	const { data: lessonData, error: lessonError } = await supabase
 		.from('lessons')
 		.select(
 			`
@@ -34,6 +49,7 @@ export default async function LessonPage({ params }: LessonPageProps) {
       description,
       order_index,
       interactivity_json,
+      grading_json,
       module:modules (id, name)
     `
 		)
@@ -42,7 +58,10 @@ export default async function LessonPage({ params }: LessonPageProps) {
 		.eq('published', true)
 		.single();
 
-	if (!lessonData) notFound();
+	if (lessonError || !lessonData) {
+		console.error('[LessonPage] Lesson not found:', { lessonId, moduleId, error: lessonError });
+		notFound();
+	}
 
 	const lesson = lessonData as {
 		id: string;
@@ -50,15 +69,77 @@ export default async function LessonPage({ params }: LessonPageProps) {
 		description: string | null;
 		order_index: number;
 		interactivity_json: unknown;
+		grading_json: unknown;
 		module?: { id: string; name: string } | null;
 	};
 
-	// Validate interactivity JSON
+	// ✅ Validate lesson data before rendering
+	const validation = validateLessonData(lesson.interactivity_json, lesson.grading_json);
+
+	if (!validation.valid) {
+		logValidationErrors(lesson.id, validation);
+
+		return (
+			<div className="min-h-screen bg-gray-950 text-white flex items-center justify-center p-6">
+				<div className="max-w-2xl w-full">
+					<div className="bg-gradient-to-br from-red-950/50 to-red-900/30 border-2 border-red-500/50 rounded-2xl p-8 backdrop-blur-sm">
+						<div className="flex items-center gap-3 mb-4">
+							<div className="w-12 h-12 rounded-full bg-red-500/20 flex items-center justify-center">
+								<span className="text-2xl">⚠️</span>
+							</div>
+							<h1 className="text-3xl font-bold text-red-400">Lesson Configuration Error</h1>
+						</div>
+
+						<p className="text-gray-300 text-lg mb-6">
+							This lesson hasn&apos;t been properly configured yet. Our team has been notified and will fix
+							it soon.
+						</p>
+
+						<div className="bg-gray-950/50 rounded-lg p-4 mb-6">
+							<p className="text-sm text-gray-400 mb-2">Technical Details:</p>
+							<ul className="text-sm text-gray-500 space-y-1 list-disc list-inside">
+								{validation.warnings.map((warning, i) => (
+									<li key={i}>{warning}</li>
+								))}
+								{validation.errors.interactivity && (
+									<li>Interactivity JSON validation failed</li>
+								)}
+								{validation.errors.grading && <li>Grading JSON validation failed</li>}
+							</ul>
+						</div>
+
+						<div className="flex gap-4">
+							<Link
+								href="/dashboard"
+								className="flex-1 bg-green-600 hover:bg-green-700 px-6 py-3 rounded-lg font-semibold text-center transition-colors"
+							>
+								← Return to Dashboard
+							</Link>
+							<Link
+								href={`/module/${moduleId}`}
+								className="flex-1 bg-gray-700 hover:bg-gray-600 px-6 py-3 rounded-lg font-semibold text-center transition-colors"
+							>
+								View Module
+							</Link>
+						</div>
+					</div>
+				</div>
+			</div>
+		);
+	}
+
+	// Parse validated interactivity JSON
 	let interactivityJson: InteractivityJson | null = null;
 	if (lesson.interactivity_json) {
 		const parsed = InteractivityJsonSchema.safeParse(lesson.interactivity_json);
-		if (parsed.success) interactivityJson = parsed.data;
-		else console.warn('Invalid interactivity_json', lesson.id, parsed.error);
+		if (parsed.success) {
+			interactivityJson = parsed.data;
+		}
+	}
+
+	// This should never happen due to validation above, but TypeScript needs it
+	if (!interactivityJson) {
+		notFound();
 	}
 
 	// Load user progress
@@ -76,7 +157,7 @@ export default async function LessonPage({ params }: LessonPageProps) {
 				status: progressData.status,
 				attempts: progressData.attempts ?? 0,
 				last_attempt_at: progressData.last_attempt_at,
-				metadata: progressData.metadata as Record<string, unknown> | null,
+				metadata: progressData.metadata as Record<string, unknown> | null
 			}
 		: null;
 
@@ -86,9 +167,9 @@ export default async function LessonPage({ params }: LessonPageProps) {
 			<header className="border-b border-gray-800 bg-gray-900">
 				<div className="container mx-auto px-6 py-4">
 					<nav className="flex items-center gap-2 text-sm text-gray-400 mb-2">
-						<a href="/dashboard" className="hover:text-green-400 transition-colors">
+						<Link href="/dashboard" className="hover:text-green-400 transition-colors">
 							Dashboard
-						</a>
+						</Link>
 						<span>/</span>
 						<span className="text-white">{lesson.module?.name ?? 'Module'}</span>
 						<span>/</span>
@@ -126,31 +207,11 @@ export default async function LessonPage({ params }: LessonPageProps) {
 					</div>
 				)}
 
-				{!interactivityJson ? (
-					<div className="mb-8 p-8 bg-yellow-950 border border-yellow-800 rounded-lg">
-						<h3 className="text-xl font-semibold text-yellow-300 mb-2">Lesson content unavailable</h3>
-						<p className="text-gray-300 mb-2">
-							The lesson&apos;s <code>interactivity_json</code> is missing or invalid.
-						</p>
-						<details className="text-sm text-gray-400 bg-gray-900/10 p-3 rounded">
-							<summary className="cursor-pointer">Developer details (click to expand)</summary>
-							<pre className="mt-2 overflow-auto text-xs">
-								{JSON.stringify(lesson.interactivity_json ?? '(empty)', null, 2)}
-							</pre>
-						</details>
-						<div className="mt-4">
-							<a href="/dashboard" className="underline text-green-400">
-								Return to dashboard
-							</a>
-						</div>
-					</div>
-				) : (
-					<LessonRendererClient
-						lessonId={lesson.id}
-						currentModuleId={moduleId}
-						interactivityJson={interactivityJson}
-					/>
-				)}
+				<LessonRendererClient
+					lessonId={lesson.id}
+					currentModuleId={moduleId}
+					interactivityJson={interactivityJson}
+				/>
 			</main>
 		</div>
 	);
