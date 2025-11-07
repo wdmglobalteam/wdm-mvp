@@ -1,26 +1,33 @@
+/**
+ * --- filename: components/dashboard/DashboardShell.tsx ---
+ * Phase: 6
+ * Status: Modified
+ * Changes: Added mobile navigation, responsive layout improvements
+ */
+
 'use client';
 
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import type { PathWithHierarchy, Enrollment } from '@/types/supabase';
+import PathOverviewCard from './PathOverviewCard';
+import ContinueLearningCTA from './ContinueLearningCTA';
+import JourneyMap from './JourneyMap';
+import { GlowCard } from '@/components/ui/GlowCard';
+import { Home, User, Settings, Menu, X } from 'lucide-react';
+import Link from 'next/link';
+import { motion, AnimatePresence } from 'framer-motion';
+import { useIsMobile } from '@/lib/hooks/useMediaQuery';
+import MobileNavBar from '@/components/MobileNavBar';
+import BottomSheet from '@/components/ui/BottomSheet';
 
-/**
- * DashboardShellProps
- * Props for rendering the full user dashboard with learning hierarchy.
- */
 interface DashboardShellProps {
 	hierarchy: PathWithHierarchy;
 	enrollment: Enrollment;
 	userId: string;
-	/** Map of moduleId -> next allowed lessonId */
 	allowedLessonByModule?: Record<string, string | null>;
 }
 
-/**
- * DashboardShell
- * Renders pillars, realms, modules with locked/unlocked states.
- * Provides Continue Learning shortcut.
- */
 export default function DashboardShell({
 	hierarchy,
 	enrollment,
@@ -28,215 +35,231 @@ export default function DashboardShell({
 	allowedLessonByModule = {},
 }: DashboardShellProps) {
 	const router = useRouter();
-	const [selectedPillarId, setSelectedPillarId] = useState<string | null>(
-		hierarchy.pillars[0]?.id ?? null
-	);
-	const [selectedRealmId, setSelectedRealmId] = useState<string | null>(null);
+	const isMobile = useIsMobile();
+	const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
-	/** Navigate to next available lesson across all modules */
-	const handleContinueLearning = () => {
-		for (const pillar of hierarchy.pillars) {
-			for (const realm of pillar.realms) {
-				for (const moduleItem of realm.modules) {
-					const nextLessonId = allowedLessonByModule[moduleItem.id];
-					if (nextLessonId) {
-						router.push(`/module/${moduleItem.id}/lesson/${nextLessonId}`);
-						return;
+	// Calculate stats
+	const { totalLessons, completedLessons, nextLessonUrl, currentModuleName, currentLessonTitle } =
+		useMemo(() => {
+			let total = 0;
+			const completed = 0;
+			let nextUrl: string | null = null;
+			let moduleName: string | undefined;
+			let lessonTitle: string | undefined;
+
+			for (const pillar of hierarchy.pillars) {
+				for (const realm of pillar.realms) {
+					for (const moduleItem of realm.modules) {
+						total += moduleItem.lessons.length;
+						const nextLessonId = allowedLessonByModule[moduleItem.id];
+
+						// Find next lesson to continue
+						if (!nextUrl && nextLessonId) {
+							nextUrl = `/module/${moduleItem.id}/lesson/${nextLessonId}`;
+							moduleName = moduleItem.name;
+							const lesson = moduleItem.lessons.find((l) => l.id === nextLessonId);
+							lessonTitle = lesson?.title;
+						}
 					}
 				}
 			}
-		}
-		router.push('/dashboard');
-	};
 
-	/** Handle module click with lock check */
-	const handleModuleClick = (moduleId: string) => {
-		const nextLessonId = allowedLessonByModule[moduleId];
-		if (!nextLessonId) return; // locked
-		router.push(`/module/${moduleId}/lesson/${nextLessonId}`);
-	};
+			return {
+				totalLessons: total,
+				completedLessons: completed,
+				nextLessonUrl: nextUrl,
+				currentModuleName: moduleName,
+				currentLessonTitle: lessonTitle,
+			};
+		}, [hierarchy, allowedLessonByModule]);
 
 	return (
-		<div className="flex h-screen overflow-hidden">
-			{/* Sidebar */}
-			<aside className="w-64 bg-gray-900 border-r border-gray-800 flex flex-col">
-				<div className="p-6 border-b border-gray-800">
-					<h2 className="text-xl font-bold">WDM</h2>
-					<p className="text-sm text-gray-400 mt-1">PathMastery</p>
+		<div className="min-h-screen bg-gray-950 text-white pb-20 md:pb-0">
+			{/* Top navigation */}
+			<nav className="border-b border-gray-800/50 bg-gray-900/50 backdrop-blur-sm sticky top-0 z-40">
+				<div className="container mx-auto px-4 md:px-6 py-3 md:py-4">
+					<div className="flex items-center justify-between">
+						{/* Logo */}
+						<Link href="/dashboard">
+							<h1 className="text-xl md:text-2xl font-bold bg-gradient-to-r from-[#00ff9f] to-[#39e6ff] bg-clip-text text-transparent">
+								WDM PathMastery
+							</h1>
+						</Link>
+
+						{/* Desktop Navigation links */}
+						<div className="hidden md:flex items-center gap-6">
+							<Link
+								href="/dashboard"
+								className="flex items-center gap-2 text-white font-medium hover:text-[#00ff9f] transition-colors"
+							>
+								<Home className="w-4 h-4" />
+								Dashboard
+							</Link>
+							<Link
+								href="/profile"
+								className="flex items-center gap-2 text-gray-400 hover:text-white transition-colors"
+							>
+								<User className="w-4 h-4" />
+								Profile
+							</Link>
+							<Link
+								href="/settings"
+								className="flex items-center gap-2 text-gray-400 hover:text-white transition-colors"
+							>
+								<Settings className="w-4 h-4" />
+								Settings
+							</Link>
+						</div>
+
+						{/* Mobile menu button */}
+						<button
+							onClick={() => setMobileMenuOpen(true)}
+							className="md:hidden p-2 rounded-lg hover:bg-gray-800 transition-colors"
+						>
+							<Menu className="w-6 h-6 text-gray-400" />
+						</button>
+
+						{/* Desktop User avatar */}
+						<div className="hidden md:flex items-center gap-3">
+							<div className="w-10 h-10 rounded-full bg-gradient-to-br from-[#00ff9f] to-[#39e6ff] flex items-center justify-center text-black font-bold">
+								{userId.charAt(0).toUpperCase()}
+							</div>
+						</div>
+					</div>
 				</div>
-				<nav className="flex-1 p-4 space-y-2">
-					<a href="#" className="block px-4 py-2 rounded bg-gray-800 text-white">
-						Dashboard
-					</a>
-					<a href="#" className="block px-4 py-2 rounded text-gray-400 hover:bg-gray-800">
-						Profile
-					</a>
-					<a href="#" className="block px-4 py-2 rounded text-gray-400 hover:bg-gray-800">
-						Settings
-					</a>
-					<a href="#" className="block px-4 py-2 rounded text-gray-400 hover:bg-gray-800">
-						Help
-					</a>
-				</nav>
-				<div className="p-4 border-t border-gray-800">
-					<div className="text-xs text-gray-500">Logged in as</div>
-					<div className="text-sm font-medium truncate">{userId.slice(0, 8)}...</div>
+			</nav>
+
+			{/* Mobile menu bottom sheet */}
+			<BottomSheet isOpen={mobileMenuOpen} onClose={() => setMobileMenuOpen(false)} title="Menu">
+				<div className="space-y-4 py-4">
+					<Link
+						href="/profile"
+						onClick={() => setMobileMenuOpen(false)}
+						className="flex items-center gap-4 p-4 rounded-xl hover:bg-gray-800 transition-colors"
+					>
+						<User className="w-6 h-6 text-[#00ff9f]" />
+						<div>
+							<p className="font-semibold">Profile</p>
+							<p className="text-sm text-gray-400">View your profile</p>
+						</div>
+					</Link>
+					<Link
+						href="/settings"
+						onClick={() => setMobileMenuOpen(false)}
+						className="flex items-center gap-4 p-4 rounded-xl hover:bg-gray-800 transition-colors"
+					>
+						<Settings className="w-6 h-6 text-[#39e6ff]" />
+						<div>
+							<p className="font-semibold">Settings</p>
+							<p className="text-sm text-gray-400">Manage preferences</p>
+						</div>
+					</Link>
 				</div>
-			</aside>
+			</BottomSheet>
 
 			{/* Main content */}
-			<main className="flex-1 overflow-y-auto">
-				<div className="container mx-auto px-6 py-8 max-w-6xl">
-					{/* Header */}
-					<div className="mb-8">
-						<h1 className="text-3xl font-bold mb-2">{hierarchy.name}</h1>
-						<p className="text-gray-400">{hierarchy.description}</p>
-					</div>
+			<main className="container mx-auto px-4 md:px-6 py-6 md:py-8 max-w-7xl">
+				<div className="space-y-6 md:space-y-8">
+					{/* Path Overview Card */}
+					<motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }}>
+						<PathOverviewCard
+							path={hierarchy}
+							enrollment={enrollment}
+							totalLessons={totalLessons}
+							completedLessons={completedLessons}
+						/>
+					</motion.div>
 
-					{/* Progress overview */}
-					<div className="bg-gray-900 border border-gray-800 rounded-lg p-6 mb-8">
-						<div className="flex items-center justify-between mb-4">
-							<div>
-								<div className="text-sm text-gray-500">Overall Progress</div>
-								<div className="text-2xl font-bold">{enrollment.progress_percent}%</div>
-							</div>
-							<button
-								onClick={handleContinueLearning}
-								className="bg-green-600 hover:bg-green-700 text-white px-6 py-3 rounded-lg font-semibold transition-colors"
-							>
-								Continue Learning →
-							</button>
-						</div>
-						<div className="w-full bg-gray-800 rounded-full h-3">
-							<div
-								className="bg-green-600 h-3 rounded-full transition-all duration-300"
-								style={{ width: `${enrollment.progress_percent}%` }}
-							/>
-						</div>
-					</div>
+					{/* Continue Learning CTA */}
+					<motion.div
+						initial={{ opacity: 0, y: 20 }}
+						animate={{ opacity: 1, y: 0 }}
+						transition={{ delay: 0.1 }}
+					>
+						<ContinueLearningCTA
+							nextLessonUrl={nextLessonUrl}
+							currentModuleName={currentModuleName}
+							currentLessonTitle={currentLessonTitle}
+						/>
+					</motion.div>
 
-					{/* Pillars list */}
-					<div className="space-y-6">
-						<h2 className="text-xl font-semibold">Learning Path</h2>
-						{hierarchy.pillars.map((pillar) => {
-							const isPillarSelected = selectedPillarId === pillar.id;
-							return (
-								<div
-									key={pillar.id}
-									className="bg-gray-900 border border-gray-800 rounded-lg overflow-hidden"
+					{/* Journey Map */}
+					<motion.div
+						initial={{ opacity: 0, y: 20 }}
+						animate={{ opacity: 1, y: 0 }}
+						transition={{ delay: 0.2 }}
+					>
+						<JourneyMap hierarchy={hierarchy} allowedLessonByModule={allowedLessonByModule} />
+					</motion.div>
+
+					{/* Coming Soon Paths */}
+					<motion.div
+						initial={{ opacity: 0, y: 20 }}
+						animate={{ opacity: 1, y: 0 }}
+						transition={{ delay: 0.3 }}
+					>
+						<h2 className="text-xl md:text-2xl font-bold mb-4 md:mb-6">More Paths Coming Soon</h2>
+						<div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 md:gap-6">
+							{[
+								{
+									name: 'Backend Development',
+									description: 'Master server-side programming and databases',
+									color: 'blue',
+								},
+								{
+									name: 'Full-Stack Projects',
+									description: 'Build complete applications from scratch',
+									color: 'purple',
+								},
+								{
+									name: 'Advanced JavaScript',
+									description: 'Deep dive into modern JavaScript patterns',
+									color: 'cyan',
+								},
+							].map((path, index) => (
+								<motion.div
+									key={path.name}
+									initial={{ opacity: 0, y: 20 }}
+									animate={{ opacity: 1, y: 0 }}
+									transition={{ delay: 0.4 + index * 0.1 }}
 								>
-									{/* Pillar header */}
-									<button
-										onClick={() => setSelectedPillarId(isPillarSelected ? null : pillar.id)}
-										className="w-full px-6 py-4 flex items-center justify-between hover:bg-gray-800/50 transition-colors"
+									<GlowCard
+										glowColor={path.color as 'blue' | 'purple' | 'cyan'}
+										hover={false}
+										className="p-4 md:p-6 relative overflow-hidden"
 									>
-										<div className="flex items-center gap-3">
-											<div className="w-10 h-10 rounded-full bg-green-600/20 flex items-center justify-center text-green-500 font-semibold">
-												{pillar.order_index}
-											</div>
-											<div className="text-left">
-												<div className="font-semibold">{pillar.name}</div>
-												<div className="text-sm text-gray-400">{pillar.realms.length} realms</div>
-											</div>
-										</div>
-										<svg
-											className={`w-5 h-5 transition-transform ${isPillarSelected ? 'rotate-180' : ''}`}
-											fill="currentColor"
-											viewBox="0 0 20 20"
-										>
-											<path
-												fillRule="evenodd"
-												d="M5.293 7.293a1 1 0 011.414 0L10 10.586l3.293-3.293a1 1 0 111.414 1.414l-4 4a1 1 0 01-1.414 0l-4-4a1 1 0 010-1.414z"
-												clipRule="evenodd"
-											/>
-										</svg>
-									</button>
+										{/* Blur overlay */}
+										<div className="absolute inset-0 backdrop-blur-sm bg-gray-900/60 z-10" />
 
-									{/* Realms */}
-									{isPillarSelected && (
-										<div className="border-t border-gray-800 p-6 space-y-4">
-											{pillar.realms.map((realm) => {
-												const isRealmSelected = selectedRealmId === realm.id;
-												return (
-													<div key={realm.id} className="bg-gray-800 rounded-lg overflow-hidden">
-														{/* Realm header */}
-														<button
-															onClick={() => setSelectedRealmId(isRealmSelected ? null : realm.id)}
-															className="w-full px-4 py-3 flex items-center justify-between hover:bg-gray-700 transition-colors"
-														>
-															<div className="text-left">
-																<div className="font-medium">{realm.name}</div>
-																<div className="text-xs text-gray-400">{realm.modules.length} modules</div>
-															</div>
-															<svg
-																className={`w-4 h-4 transition-transform ${isRealmSelected ? 'rotate-180' : ''}`}
-																fill="currentColor"
-																viewBox="0 0 20 20"
-															>
-																<path
-																	fillRule="evenodd"
-																	d="M5.293 7.293a1 1 0 011.414 0L10 10.586l3.293-3.293a1 1 0 111.414 1.414l-4 4a1 1 0 01-1.414 0l-4-4a1 1 0 010-1.414z"
-																	clipRule="evenodd"
-																/>
-															</svg>
-														</button>
-
-														{/* Modules */}
-														{isRealmSelected && (
-															<div className="border-t border-gray-700 p-4 space-y-2">
-																{realm.modules.map((module) => {
-																	const nextLessonId = allowedLessonByModule[module.id];
-																	const isModuleLocked = !nextLessonId;
-																	return (
-																		<button
-																			key={module.id}
-																			disabled={isModuleLocked}
-																			onClick={() => handleModuleClick(module.id)}
-																			className={`w-full text-left px-4 py-3 rounded-lg transition-colors ${
-																				isModuleLocked
-																					? 'bg-gray-700 cursor-not-allowed'
-																					: 'bg-gray-700 hover:bg-gray-600'
-																			}`}
-																		>
-																			<div className="flex items-center justify-between">
-																				<div>
-																					<div className="font-medium">{module.name}</div>
-																					<div className="text-xs text-gray-400 mt-1">
-																						{module.lessons.length} lessons
-																					</div>
-																				</div>
-																				{!isModuleLocked && (
-																					<svg
-																						className="w-4 h-4 text-gray-400 group-hover:text-green-400 transition-colors"
-																						fill="none"
-																						stroke="currentColor"
-																						viewBox="0 0 24 24"
-																					>
-																						<path
-																							strokeLinecap="round"
-																							strokeLinejoin="round"
-																							strokeWidth={2}
-																							d="M9 5l7 7-7 7"
-																						/>
-																					</svg>
-																				)}
-																			</div>
-																		</button>
-																	);
-																})}
-															</div>
-														)}
-													</div>
-												);
-											})}
+										{/* Content */}
+										<div className="relative z-0">
+											<h3 className="text-lg md:text-xl font-bold mb-2">{path.name}</h3>
+											<p className="text-gray-400 text-sm mb-4">{path.description}</p>
+											<span className="inline-block px-3 py-1 bg-gray-800 border border-gray-700 rounded-full text-xs font-semibold text-gray-400">
+												Coming Soon
+											</span>
 										</div>
-									)}
-								</div>
-							);
-						})}
-					</div>
+
+										{/* "Coming Soon" badge */}
+										<div className="absolute top-2 md:top-4 right-2 md:right-4 z-20">
+											<motion.div
+												animate={{ rotate: [0, 5, -5, 0] }}
+												transition={{ duration: 2, repeat: Infinity }}
+												className="px-2 md:px-3 py-1 bg-gradient-to-r from-[#00ff9f] to-[#39e6ff] rounded-full text-xs font-bold text-black"
+											>
+												SOON
+											</motion.div>
+										</div>
+									</GlowCard>
+								</motion.div>
+							))}
+						</div>
+					</motion.div>
 				</div>
 			</main>
+
+			{/* Mobile bottom navigation */}
+			{isMobile && <MobileNavBar />}
 		</div>
 	);
 }

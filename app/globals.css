@@ -1,3 +1,4 @@
+/* --- filename: app/globals.css --- */
 @import "tailwindcss";
 @import "tw-animate-css";
 
@@ -124,6 +125,11 @@
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-ring: var(--sidebar-ring);
+  
+  /* Enhanced animations */
+  --animate-duration: 300ms;
+  --animate-delay: 0ms;
+  --animate-repeat: 1;
 }
 
 @layer base {
@@ -135,7 +141,35 @@
     @apply bg-background text-foreground;
   }
 
-  /* Hide scrollbars but maintain functionality */
+  /* ✅ PHASE 6: Safe area insets for notch devices */
+  .safe-area-inset-top {
+    padding-top: env(safe-area-inset-top);
+  }
+
+  .safe-area-inset-bottom {
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+
+  .safe-area-inset-left {
+    padding-left: env(safe-area-inset-left);
+  }
+
+  .safe-area-inset-right {
+    padding-right: env(safe-area-inset-right);
+  }
+
+  /* ✅ PHASE 6: Touch manipulation for better mobile interaction */
+  .touch-manipulation {
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  /* ✅ PHASE 6: Drop shadow glow effect */
+  .drop-shadow-glow {
+    filter: drop-shadow(0 0 8px currentColor);
+  }
+
+  /* Scrollbar hide utility */
   .scrollbar-hide {
     -ms-overflow-style: none;
     scrollbar-width: none;
@@ -148,6 +182,71 @@
   /* 3D perspective for cards */
   .perspective-1000 {
     perspective: 1000px;
+  }
+
+  /* Smooth page transitions */
+  @keyframes pageEnter {
+    from {
+      opacity: 0;
+      transform: translateY(10px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
+  @keyframes pageFadeIn {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+
+  .page-enter {
+    animation: pageEnter var(--animate-duration) ease-out;
+  }
+
+  .page-fade-in {
+    animation: pageFadeIn var(--animate-duration) ease-out;
+  }
+
+  /* Loading pulse animation */
+  @keyframes loading-pulse {
+    0%, 100% {
+      opacity: 1;
+    }
+    50% {
+      opacity: 0.5;
+    }
+  }
+
+  .animate-loading-pulse {
+    animation: loading-pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+  }
+
+  /* Line clamp utilities */
+  .line-clamp-1 {
+    display: -webkit-box;
+    -webkit-line-clamp: 1;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+
+  .line-clamp-2 {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+
+  .line-clamp-3 {
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
   }
 
   /* Timeline scroll fade masking effect */
@@ -266,7 +365,7 @@
 }
 
 /**
- * Base typography. This is not applied to elements which have an ancestor with a Tailwind text class.
+ * Base typography
  */
 @layer base {
   :where(:not(:has([class*=" text-"]), :not(:has([class^="text-"])))) {
@@ -343,29 +442,180 @@
     animation: none;
     opacity: 1;
   }
+  
+  /* Respect user motion preferences */
+  .page-enter,
+  .page-fade-in,
+  .animate-loading-pulse,
+  [class*="animate-"] {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }
 
 html {
   font-size: var(--font-size);
 }
 
-/* WDM additions */
+/* Enhanced button interactions */
 .button-glow {
-  transition: transform 0.12s, box-shadow 0.18s;
+  transition: transform 0.2s ease, box-shadow 0.3s ease, opacity 0.2s ease;
+  position: relative;
+  overflow: hidden;
 }
-.button-glow:hover {
-  transform: translateY(-3px);
-  box-shadow: 0 8px 30px rgba(99, 102, 241, 0.12);
+
+.button-glow:hover:not(:disabled) {
+  transform: translateY(-2px);
+  box-shadow: 0 10px 40px rgba(0, 255, 159, 0.2);
 }
+
+.button-glow:active:not(:disabled) {
+  transform: translateY(0);
+}
+
+.button-glow:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+/* Card hover effects */
 .panel-animate {
-  transition: transform 0.18s ease, box-shadow 0.18s ease;
+  transition: transform 0.2s ease, box-shadow 0.3s ease;
+  will-change: transform;
 }
+
 .panel-animate:hover {
   transform: translateY(-4px);
-  box-shadow: 0 20px 40px rgba(2, 6, 23, 0.6);
+  box-shadow: 0 20px 50px rgba(2, 6, 23, 0.8);
 }
+
+/* Input focus states */
+input:focus,
+select:focus,
+textarea:focus {
+  outline: none;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+/* Smooth transitions for all interactive elements */
+button,
+a,
 input,
-select,
-button {
-  cursor: pointer;
+select {
+  transition: all 0.2s ease;
+}
+
+/* Loading skeleton shimmer effect */
+@keyframes shimmer {
+  0% {
+    background-position: -1000px 0;
+  }
+  100% {
+    background-position: 1000px 0;
+  }
+}
+
+.skeleton {
+  animation: shimmer 2s infinite linear;
+  background: linear-gradient(
+    to right,
+    rgba(255, 255, 255, 0.05) 0%,
+    rgba(255, 255, 255, 0.1) 50%,
+    rgba(255, 255, 255, 0.05) 100%
+  );
+  background-size: 1000px 100%;
+}
+
+/* Glassmorphism effect */
+.glass-effect {
+  background: rgba(255, 255, 255, 0.05);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+/* Gradient text */
+.gradient-text {
+  background: linear-gradient(135deg, #00ff9f 0%, #39e6ff 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+}
+
+/* Neon glow effect */
+.neon-glow {
+  text-shadow: 0 0 10px rgba(0, 255, 159, 0.5),
+               0 0 20px rgba(0, 255, 159, 0.3),
+               0 0 30px rgba(0, 255, 159, 0.2);
+}
+
+.neon-glow-cyan {
+  text-shadow: 0 0 10px rgba(57, 230, 255, 0.5),
+               0 0 20px rgba(57, 230, 255, 0.3),
+               0 0 30px rgba(57, 230, 255, 0.2);
+}
+
+/* Custom scrollbar for webkit browsers */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: rgba(255, 255, 255, 0.05);
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(0, 255, 159, 0.3);
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(0, 255, 159, 0.5);
+}
+
+/* Focus visible for accessibility */
+:focus-visible {
+  outline: 2px solid #00ff9f;
+  outline-offset: 2px;
+}
+
+/* Selection color */
+::selection {
+  background: rgba(0, 255, 159, 0.3);
+  color: white;
+}
+
+::-moz-selection {
+  background: rgba(0, 255, 159, 0.3);
+  color: white;
+}
+
+/* ✅ PHASE 6: Mobile-specific utilities */
+@media (max-width: 767px) {
+  /* Increase font size for better readability on small screens */
+  html {
+    font-size: 15px;
+  }
+
+  /* Better spacing for mobile */
+  .mobile-px {
+    padding-left: 1rem;
+    padding-right: 1rem;
+  }
+
+  /* Larger tap targets for mobile */
+  button,
+  a {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}
+
+/* ✅ PHASE 6: Prevent text size adjust on orientation change (iOS) */
+@media screen and (orientation: landscape) {
+  html {
+    -webkit-text-size-adjust: 100%;
+  }
 }

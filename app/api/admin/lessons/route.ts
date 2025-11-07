@@ -1,44 +1,32 @@
-// --- filename: app/api/admin/lessons/route.ts ---
+/**
+ * --- filename: app/api/admin/lessons/route.ts ---
+ * Phase: 4
+ * Status: New
+ * Purpose: API endpoints for lesson management (list, create)
+ */
 
-import { NextResponse } from 'next/server';
-import { createRouteClient } from '@/lib/supabase/server';
-import type { Database } from '@/types/supabase';
+import { NextRequest, NextResponse } from 'next/server';
+import { sessionService } from '@/lib/server/sessionService';
+import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
+import { auditLog } from '@/lib/server/auditLogger';
 
-type LessonInsert = Database['public']['Tables']['lessons']['Insert'];
-type LessonUpdate = Database['public']['Tables']['lessons']['Update'];
-
-async function checkAdminRole(
-	supabase: ReturnType<typeof createRouteClient>,
-	userId: string
-): Promise<boolean> {
-	const { data: profileData } = await supabase
-		.from('profiles')
-		.select('role')
-		.eq('id', userId)
-		.single();
-
-	const profile = profileData as { role: string | null } | null;
-	return profile?.role === 'admin';
-}
-
-export async function GET(request: Request) {
+/**
+ * GET /api/admin/lessons
+ * List all lessons (with optional filters)
+ */
+export async function GET(request: NextRequest) {
 	try {
-		const supabase = createRouteClient();
-		const {
-			data: { user },
-		} = await supabase.auth.getUser();
-
-		if (!user || !(await checkAdminRole(supabase, user.id))) {
+		// Verify admin
+		const user = await sessionService.getUserWithRole();
+		if (!user || user.role !== 'admin') {
 			return NextResponse.json({ error: 'Unauthorized' }, { status: 403 });
 		}
 
-		const { searchParams } = new URL(request.url);
+		const supabase = getSupabaseAdmin();
+		const searchParams = request.nextUrl.searchParams;
 		const moduleId = searchParams.get('moduleId');
 
-		let query = supabase
-			.from('lessons')
-			.select('*, module:modules(id, name)')
-			.order('order_index', { ascending: true });
+		let query = supabase.from('lessons').select('*, module:modules(id, name)').order('order_index');
 
 		if (moduleId) {
 			query = query.eq('module_id', moduleId);
@@ -47,126 +35,84 @@ export async function GET(request: Request) {
 		const { data, error } = await query;
 
 		if (error) {
-			return NextResponse.json({ error: error.message }, { status: 500 });
+			console.error('[Admin API] List lessons error:', error);
+			return NextResponse.json({ error: 'Failed to fetch lessons' }, { status: 500 });
 		}
 
 		return NextResponse.json({ lessons: data });
-	} catch (error) {
-		console.error('Admin lessons GET error:', error);
+	} catch (err) {
+		console.error('[Admin API] Unexpected error:', err);
 		return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
 	}
 }
 
-export async function POST(request: Request) {
+/**
+ * POST /api/admin/lessons
+ * Create a new lesson
+ */
+export async function POST(request: NextRequest) {
 	try {
-		const supabase = createRouteClient();
-		const {
-			data: { user },
-		} = await supabase.auth.getUser();
-
-		if (!user || !(await checkAdminRole(supabase, user.id))) {
+		// Verify admin
+		const user = await sessionService.getUserWithRole();
+		if (!user || user.role !== 'admin') {
 			return NextResponse.json({ error: 'Unauthorized' }, { status: 403 });
 		}
 
-		const body = (await request.json()) as LessonInsert & { id?: string };
+		const body = await request.json();
+		const {
+			module_id,
+			title,
+			description,
+			order_index,
+			interactivity_json,
+			grading_json,
+			published,
+		} = body;
 
-		const lessonData: LessonInsert = {
-			module_id: body.module_id,
-			title: body.title,
-			description: body.description,
-			order_index: body.order_index,
-			published: body.published,
-			required_mastery_percent: body.required_mastery_percent,
-			interactivity_json: body.interactivity_json,
-			grading_json: body.grading_json,
-			json_schema_version: '1.0',
-			created_by: user.id,
-			updated_by: user.id,
-			last_published_at: body.published ? new Date().toISOString() : null,
-		};
+		if (!module_id || !title) {
+			return NextResponse.json(
+				{ error: 'module_id and title are required' },
+				{ status: 400 }
+			);
+		}
 
-		const { data: lesson, error } = await supabase
+		const supabase = getSupabaseAdmin();
+
+		const { data, error } = await supabase
 			.from('lessons')
-			.insert(lessonData)
+			.insert({
+				module_id,
+				title,
+				description: description || null,
+				order_index: order_index ?? 0,
+				interactivity_json: interactivity_json || null,
+				grading_json: grading_json || null,
+				published: published ?? false,
+				required_mastery_percent: 98,
+				json_schema_version: '1.0',
+			})
 			.select()
 			.single();
 
 		if (error) {
-			return NextResponse.json({ error: error.message }, { status: 500 });
+			console.error('[Admin API] Create lesson error:', error);
+			return NextResponse.json({ error: 'Failed to create lesson' }, { status: 500 });
 		}
 
-		return NextResponse.json({ lesson }, { status: 201 });
-	} catch (error) {
-		console.error('Admin lessons POST error:', error);
-		return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
-	}
-}
+		// Audit log
+		await auditLog({
+			eventType: 'lesson_created',
+			userId: user.userId,
+			metadata: {
+				lessonId: data.id,
+				title,
+				module_id,
+			},
+		});
 
-export async function PATCH(request: Request) {
-	try {
-		const supabase = createRouteClient();
-		const {
-			data: { user },
-		} = await supabase.auth.getUser();
-
-		if (!user || !(await checkAdminRole(supabase, user.id))) {
-			return NextResponse.json({ error: 'Unauthorized' }, { status: 403 });
-		}
-
-		const body = (await request.json()) as LessonUpdate & { id: string };
-		const { id, ...updateData } = body;
-
-		const updatePayload: LessonUpdate = {
-			...updateData,
-			updated_by: user.id,
-			last_published_at: updateData.published ? new Date().toISOString() : undefined,
-		};
-
-		const { data: lesson, error } = await supabase
-			.from('lessons')
-			.update(updatePayload)
-			.eq('id', id)
-			.select()
-			.single();
-
-		if (error) {
-			return NextResponse.json({ error: error.message }, { status: 500 });
-		}
-
-		return NextResponse.json({ lesson });
-	} catch (error) {
-		console.error('Admin lessons PATCH error:', error);
-		return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
-	}
-}
-
-export async function DELETE(request: Request) {
-	try {
-		const supabase = createRouteClient();
-		const {
-			data: { user },
-		} = await supabase.auth.getUser();
-
-		if (!user || !(await checkAdminRole(supabase, user.id))) {
-			return NextResponse.json({ error: 'Unauthorized' }, { status: 403 });
-		}
-
-		const { searchParams } = new URL(request.url);
-		const id = searchParams.get('id');
-
-		if (!id) {
-			return NextResponse.json({ error: 'Lesson ID required' }, { status: 400 });
-		}
-
-		const { error } = await supabase.from('lessons').delete().eq('id', id);
-
-		if (error) {
-			return NextResponse.json({ error: error.message }, { status: 500 });
-		}
-
-		return NextResponse.json({ success: true });
-	} catch (error) {
-		console.error('Admin lessons DELETE error:', error);
+		return NextResponse.json({ lesson: data }, { status: 201 });
+	} catch (err) {
+		console.error('[Admin API] Unexpected error:', err);
 		return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
 	}
 }

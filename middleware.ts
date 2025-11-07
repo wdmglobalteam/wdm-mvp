@@ -1,10 +1,16 @@
-// --- filename: middleware.ts ---
+/**
+ * --- filename: middleware.ts ---
+ * Phase: 2 - FIXED
+ * Status: Modified
+ * Changes: Removed crypto dependency, simplified admin checks for Edge Runtime
+ */
+
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
+import { createClient } from '@supabase/supabase-js';
 
 /**
  * Public routes that do not require authentication.
- * Users can access these paths whether logged in or not.
  */
 const PUBLIC_PATHS = [
 	'/',
@@ -12,40 +18,60 @@ const PUBLIC_PATHS = [
 	'/forgot-password',
 	'/reset-password',
 	'/auth/verify',
-	'/paywall', // Payment landing page
-	'/paywall/success', // CRITICAL: Payment success page must be public
+	'/paywall',
+	'/paywall/success',
+	'/explore',
 ];
 
 /**
- * Middleware for session-based authentication.
- *
- * FLOW:
- * 1. Check if path is public or API route → allow
- * 2. Check if wdm_session cookie exists → allow
- * 3. Otherwise → redirect to /auth
- *
- * CRITICAL FIXES:
- * - Added /paywall/success to public paths (users land here from Paystack redirect)
- * - API paywall routes remain public for webhook/verify access
- * - Only checks cookie existence (not validity) for performance
+ * Utility: Safe client IP extractor for middleware logs
  */
-export function middleware(req: NextRequest) {
+function getClientIp(req: NextRequest): string {
+	const xff = req.headers.get('x-forwarded-for');
+	if (xff) {
+		const first = xff.split(',')[0].trim();
+		if (first) return first;
+	}
+
+	const realIp = req.headers.get('x-real-ip');
+	if (realIp) return realIp;
+
+	return 'unknown';
+}
+
+/**
+ * Create a lightweight Supabase client for middleware (Edge Runtime compatible)
+ */
+function createMiddlewareSupabaseClient() {
+	return createClient(
+		process.env.NEXT_PUBLIC_SUPABASE_URL!,
+		process.env.SUPABASE_SERVICE_ROLE_KEY!, // Use service role for admin checks
+		{
+			auth: {
+				persistSession: false,
+				autoRefreshToken: false,
+			},
+		}
+	);
+}
+
+/**
+ * Middleware for session-based authentication + admin protection.
+ */
+export async function middleware(req: NextRequest) {
 	const path = req.nextUrl.pathname;
 
 	// ===== STEP 1: Allow public paths =====
-	// These paths are accessible without authentication
 	if (PUBLIC_PATHS.some((publicPath) => path === publicPath || path.startsWith(publicPath))) {
 		return NextResponse.next();
 	}
 
 	// ===== STEP 2: Allow all API routes =====
-	// API routes handle their own auth logic
 	if (path.startsWith('/api/')) {
 		return NextResponse.next();
 	}
 
 	// ===== STEP 3: Allow static assets =====
-	// Already handled by matcher config, but explicit check for safety
 	if (
 		path.startsWith('/_next/') ||
 		path.startsWith('/static/') ||
@@ -55,35 +81,94 @@ export function middleware(req: NextRequest) {
 	}
 
 	// ===== STEP 4: Check for session cookie =====
-	// If cookie exists, allow access (client-side will validate full session)
 	const sessionCookie = req.cookies.get('wdm_session')?.value;
 
 	if (!sessionCookie) {
-		// No session → redirect to auth with return URL
 		const returnUrl = encodeURIComponent(path + req.nextUrl.search);
 		return NextResponse.redirect(new URL(`/auth?returnUrl=${returnUrl}`, req.url));
 	}
 
-	// ===== STEP 5: Session exists → allow =====
-	// Client-side useAuth hook will fetch and validate full session
+	const clientIp = getClientIp(req);
+
+	// ===== STEP 5: ADMIN ROUTE PROTECTION =====
+	if (path.startsWith('/admin')) {
+		try {
+			const supabase = createMiddlewareSupabaseClient();
+
+			// Get session from auth_sessions table using custom session
+			const { data: sessionData, error: sessionError } = await supabase
+				.from('auth_sessions')
+				.select('user_id')
+				.eq('token_hash', await hashToken(sessionCookie))
+				.gte('expires_at', new Date().toISOString())
+				.single();
+
+			if (sessionError || !sessionData) {
+				console.warn('[Middleware] Invalid session for admin access:', {
+					path,
+					ip: clientIp,
+				});
+				return NextResponse.redirect(new URL('/auth?error=session_invalid', req.url));
+			}
+
+			// Verify admin role from database
+			const { data: profile, error: profileError } = await supabase
+				.from('profiles')
+				.select('role')
+				.eq('id', sessionData.user_id)
+				.single();
+
+			if (profileError || !profile) {
+				console.error('[Middleware] Failed to fetch profile:', {
+					error: profileError,
+					userId: sessionData.user_id,
+				});
+				return NextResponse.redirect(new URL('/dashboard?error=profile_error', req.url));
+			}
+
+			// Check admin role
+			if (profile.role !== 'admin') {
+				console.warn('[Middleware] Unauthorized admin access attempt:', {
+					userId: sessionData.user_id,
+					role: profile.role,
+					path,
+					ip: clientIp,
+				});
+
+				return NextResponse.redirect(
+					new URL('/dashboard?error=unauthorized_admin_access', req.url)
+				);
+			}
+
+			// ✅ Admin access granted
+			console.log('[Middleware] Admin access granted:', {
+				userId: sessionData.user_id,
+				path,
+			});
+		} catch (err) {
+			console.error('[Middleware] Admin check exception:', err);
+			return NextResponse.redirect(new URL('/auth?error=server_error', req.url));
+		}
+	}
+
+	// ===== STEP 6: Session exists → allow =====
 	return NextResponse.next();
 }
 
 /**
- * Matcher configuration
- * - Excludes Next.js internals (_next/static, _next/image)
- * - Excludes static assets (images, fonts, etc.)
- * - Includes all other routes for middleware processing
+ * Edge-compatible token hashing using Web Crypto API
+ * (replaces Node.js crypto module)
  */
+async function hashToken(token: string): Promise<string> {
+	const encoder = new TextEncoder();
+	const data = encoder.encode(token);
+	const hashBuffer = await crypto.subtle.digest('SHA-256', data);
+	const hashArray = Array.from(new Uint8Array(hashBuffer));
+	return hashArray.map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
 export const config = {
 	matcher: [
-		/*
-		 * Match all request paths except:
-		 * - _next/static (static files)
-		 * - _next/image (image optimization)
-		 * - favicon.ico
-		 * - public files with extensions (svg, png, jpg, etc.)
-		 */
 		'/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|css|js)$).*)',
 	],
 };

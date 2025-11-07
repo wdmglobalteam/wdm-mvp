@@ -1,33 +1,23 @@
-// --- filename: app/admin/lesson/[lessonId]/edit/page.tsx ---
+/**
+ * --- filename: app/admin/lesson/[lessonId]/edit/page.tsx ---
+ * Phase: 2
+ * Status: Modified
+ * Changes: Added server-side admin guard
+ */
 
 import { createServerClient } from '@/lib/supabase/server';
-import { redirect, notFound } from 'next/navigation';
+import { notFound } from 'next/navigation';
 import LessonEditorClient from './LessonEditorClient';
 import type { Database } from '@/types/supabase';
-import { sessionService } from '@/lib/server/sessionService';
+import { requireAdmin } from '@/lib/server/adminGuard';
 
 type LessonRow = Database['public']['Tables']['lessons']['Row'];
 
 export default async function LessonEditPage({ params }: { params: { lessonId: string } }) {
-	// Use server session instead of supabase auth
-	const currentUser = await sessionService.getCurrentUser();
-	if (!currentUser) {
-		redirect('/auth'); // Fixed redirect path
-	}
+	// ✅ PHASE 2: Server-side admin verification
+	await requireAdmin();
 
 	const supabase = createServerClient();
-
-	const { data: profileData } = await supabase
-		.from('profiles')
-		.select('role')
-		.eq('id', currentUser.userId)
-		.single();
-
-	const profile = profileData as { role: string | null } | null;
-
-	if (profile?.role !== 'admin') {
-		redirect('/dashboard');
-	}
 
 	// Fetch lesson
 	const { data: lessonData, error } = await supabase
